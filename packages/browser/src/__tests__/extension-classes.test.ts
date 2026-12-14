@@ -21,8 +21,8 @@ import { uuidv7 } from '@posthog/browser-common/utils/uuidv7'
 import { assignableWindow } from '../utils/globals'
 import { logger } from '@posthog/browser-common/utils/logger'
 
-describe('__extensionClasses enrollment', () => {
-    let savedDefaults: PostHogConfig['__extensionClasses']
+describe('extensionClasses enrollment', () => {
+    let savedDefaults: PostHogConfig['extensionClasses']
 
     beforeEach(() => {
         savedDefaults = PostHog.__defaultExtensionClasses
@@ -33,12 +33,12 @@ describe('__extensionClasses enrollment', () => {
         PostHog.__defaultExtensionClasses = savedDefaults
     })
 
-    it('initializes only extensions provided via __extensionClasses', async () => {
+    it('initializes only extensions provided via extensionClasses', async () => {
         PostHog.__defaultExtensionClasses = {}
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { autocapture: BrowserAutocapture, sessionRecording: SessionRecording },
+            extensionClasses: { autocapture: BrowserAutocapture, sessionRecording: SessionRecording },
             capture_pageview: false,
         })
 
@@ -83,7 +83,7 @@ describe('__extensionClasses enrollment', () => {
         expect(posthog.experiments).toBeUndefined()
     })
 
-    it('__extensionClasses overrides __defaultExtensionClasses', async () => {
+    it('extensionClasses overrides __defaultExtensionClasses', async () => {
         PostHog.__defaultExtensionClasses = AllExtensions
         let constructorArgument: PostHog | undefined
 
@@ -97,12 +97,73 @@ describe('__extensionClasses enrollment', () => {
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { autocapture: MockAutocapture as any },
+            extensionClasses: { autocapture: MockAutocapture as any },
             capture_pageview: false,
         })
 
         expect(posthog.autocapture).toBeInstanceOf(MockAutocapture)
         expect(constructorArgument).toBe(posthog)
+    })
+
+    it('supports deprecated __extensionClasses and logs a deprecation warning in debug mode', async () => {
+        PostHog.__defaultExtensionClasses = {}
+        console.log = vi.fn()
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+        try {
+            const posthog = await createPosthogInstance(undefined, {
+                __preview_deferred_init_extensions: false,
+                __extensionClasses: { autocapture: BrowserAutocapture },
+                capture_pageview: false,
+                debug: true,
+            })
+
+            expect(posthog.autocapture).toBeDefined()
+            expect(posthog.config.extensionClasses).toEqual({ autocapture: BrowserAutocapture })
+            expect(
+                warnSpy.mock.calls.filter((args: unknown[]) =>
+                    String(args[1]).includes('`__extensionClasses` is deprecated. Use `extensionClasses` instead.')
+                )
+            ).toHaveLength(1)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('does not log a deprecation warning when extensionClasses is used', async () => {
+        PostHog.__defaultExtensionClasses = {}
+        console.log = vi.fn()
+        const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+        try {
+            const posthog = await createPosthogInstance(undefined, {
+                __preview_deferred_init_extensions: false,
+                extensionClasses: { autocapture: BrowserAutocapture },
+                capture_pageview: false,
+                debug: true,
+            })
+
+            expect(posthog.autocapture).toBeDefined()
+            expect(
+                warnSpy.mock.calls.filter((args: unknown[]) => String(args[1]).includes('__extensionClasses'))
+            ).toHaveLength(0)
+        } finally {
+            warnSpy.mockRestore()
+        }
+    })
+
+    it('prefers extensionClasses over deprecated __extensionClasses when both are provided', async () => {
+        PostHog.__defaultExtensionClasses = {}
+
+        const posthog = await createPosthogInstance(undefined, {
+            __preview_deferred_init_extensions: false,
+            extensionClasses: { autocapture: BrowserAutocapture },
+            __extensionClasses: { sessionRecording: SessionRecording },
+            capture_pageview: false,
+        })
+
+        expect(posthog.autocapture).toBeDefined()
+        expect(posthog.sessionRecording).toBeUndefined()
     })
 
     it('initializes with an exceptions class that cannot load saved suppression rules', async () => {
@@ -113,7 +174,7 @@ describe('__extensionClasses enrollment', () => {
         }
 
         const posthog = await createPosthogInstance(undefined, {
-            __extensionClasses: { exceptions: MockExceptions as any },
+            extensionClasses: { exceptions: MockExceptions as any },
             capture_pageview: false,
         })
 
@@ -141,7 +202,7 @@ describe('__extensionClasses enrollment', () => {
             }
         }
 
-        posthog.config.__extensionClasses = { featureFlags: LegacyFeatureFlags as any }
+        posthog.config.extensionClasses = { featureFlags: LegacyFeatureFlags as any }
         posthog['_enrollFeatureFlags']()
         posthog.__loaded = true
         await posthog.shutdown()
@@ -149,6 +210,24 @@ describe('__extensionClasses enrollment', () => {
         expect(constructorArgument).toBe(posthog)
         expect(initialize).toHaveBeenCalledTimes(1)
         expect(destroy).toHaveBeenCalledTimes(1)
+    })
+
+    it('falls back to posthog.config.__extensionClasses when assigned directly', async () => {
+        PostHog.__defaultExtensionClasses = {}
+        const posthog = new PostHog()
+        const initialize = vi.fn()
+
+        class LegacyFeatureFlags {
+            initialize(): void {
+                initialize()
+            }
+        }
+
+        posthog.config.__extensionClasses = { featureFlags: LegacyFeatureFlags as any }
+        posthog['_enrollFeatureFlags']()
+
+        expect(posthog.featureFlags).toBeInstanceOf(LegacyFeatureFlags)
+        expect(initialize).toHaveBeenCalledTimes(1)
     })
 
     it('preserves the PostHog constructor and initialize contract for custom surveys classes', async () => {
@@ -173,7 +252,7 @@ describe('__extensionClasses enrollment', () => {
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { surveys: LegacySurveys as any },
+            extensionClasses: { surveys: LegacySurveys as any },
             capture_pageview: false,
         })
 
@@ -206,7 +285,7 @@ describe('__extensionClasses enrollment', () => {
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { surveys: SharedSurveys as any },
+            extensionClasses: { surveys: SharedSurveys as any },
             capture_pageview: false,
         })
 
@@ -237,7 +316,7 @@ describe('__extensionClasses enrollment', () => {
         try {
             posthog = await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: extensionClasses,
+                extensionClasses: extensionClasses,
                 capture_webmcp: true,
                 capture_exceptions: true,
                 capture_pageview: false,
@@ -286,7 +365,7 @@ describe('__extensionClasses enrollment', () => {
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { logs: LegacyLogs as any },
+            extensionClasses: { logs: LegacyLogs as any },
             capture_pageview: false,
         })
 
@@ -319,7 +398,7 @@ describe('__extensionClasses enrollment', () => {
 
         const posthog = await createPosthogInstance(undefined, {
             __preview_deferred_init_extensions: false,
-            __extensionClasses: { logs: SharedLogs as any },
+            extensionClasses: { logs: SharedLogs as any },
             capture_pageview: false,
         })
 
@@ -374,7 +453,7 @@ describe('__extensionClasses enrollment', () => {
         }
 
         const posthog = await createPosthogInstance(undefined, {
-            __extensionClasses: { autocapture: LegacyAutocapture as any },
+            extensionClasses: { autocapture: LegacyAutocapture as any },
             capture_pageview: false,
         })
 
@@ -426,7 +505,7 @@ describe('__extensionClasses enrollment', () => {
             expect(posthog.featureFlags).toBeUndefined()
 
             posthog.init(token, {
-                __extensionClasses: FeatureFlagsExtensions,
+                extensionClasses: FeatureFlagsExtensions,
                 capture_pageview: false,
                 remote_config_refresh_interval_ms: 0,
                 loaded: () => {
@@ -530,7 +609,7 @@ describe('__extensionClasses enrollment', () => {
         posthog.featureFlags.reset()
     })
 
-    it('default extensions are used when __extensionClasses is not provided', async () => {
+    it('default extensions are used when extensionClasses is not provided', async () => {
         PostHog.__defaultExtensionClasses = AllExtensions
 
         const posthog = await createPosthogInstance(undefined, {
@@ -556,7 +635,7 @@ describe('__extensionClasses enrollment', () => {
 })
 
 describe('extension lifecycle', () => {
-    let savedDefaults: PostHogConfig['__extensionClasses']
+    let savedDefaults: PostHogConfig['extensionClasses']
 
     beforeEach(() => {
         savedDefaults = PostHog.__defaultExtensionClasses
@@ -567,16 +646,22 @@ describe('extension lifecycle', () => {
         PostHog.__defaultExtensionClasses = savedDefaults
     })
 
-    describe('AllExtensions covers every __extensionClasses key', () => {
-        it('has an entry for every key in the __extensionClasses type', () => {
-            // If a new key is added to __extensionClasses but not to AllExtensions,
+    describe('AllExtensions covers every extensionClasses key', () => {
+        it('has an entry for every key in the extensionClasses type', () => {
+            // If a new key is added to extensionClasses but not to AllExtensions,
             // this test will fail because the full bundle would silently omit it.
             const fixture = path.resolve(__dirname, '__audit_contract__.ts')
             const source = `import type { PostHogConfig } from '../types'
 import { AllExtensions } from '../extensions/extension-bundles'
-type Expected = keyof NonNullable<PostHogConfig['__extensionClasses']>
+type Expected = keyof NonNullable<PostHogConfig['extensionClasses']>
+type DeprecatedExpected = keyof NonNullable<PostHogConfig['__extensionClasses']>
 type Actual = keyof typeof AllExtensions
-const exact: [Exclude<Expected, Actual>, Exclude<Actual, Expected>] extends [never, never] ? true : false = true
+const exact: [
+    Exclude<Expected, Actual>,
+    Exclude<Actual, Expected>,
+    Exclude<DeprecatedExpected, Actual>,
+    Exclude<Actual, DeprecatedExpected>,
+] extends [never, never, never, never] ? true : false = true
 void exact`
             expect(typeContractDiagnostics(fixture, source)).toEqual([])
             expect(typeContractDiagnostics(fixture, source.replace('= true\n', '= false\n'))).not.toEqual([])
@@ -620,7 +705,7 @@ void exact`
 
             const posthog = await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: { autocapture: SpyExtension as any },
+                extensionClasses: { autocapture: SpyExtension as any },
                 capture_pageview: false,
             })
 
@@ -637,7 +722,7 @@ void exact`
 
             const posthog = await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: { autocapture: MinimalExtension as any },
+                extensionClasses: { autocapture: MinimalExtension as any },
                 capture_pageview: false,
             })
 
@@ -661,7 +746,7 @@ void exact`
 
             await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: { autocapture: LegacyExtension as any },
+                extensionClasses: { autocapture: LegacyExtension as any },
                 capture_pageview: false,
             })
 
@@ -688,7 +773,7 @@ void exact`
 
             await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: { autocapture: SharedExtension as any },
+                extensionClasses: { autocapture: SharedExtension as any },
                 capture_pageview: false,
             })
 
@@ -713,7 +798,7 @@ void exact`
 
             const posthog = await createPosthogInstance(undefined, {
                 __preview_deferred_init_extensions: false,
-                __extensionClasses: {
+                extensionClasses: {
                     toolbar: SpyExtension as any,
                     conversations: class {
                         onRemoteConfig = conversationsConfig
@@ -809,10 +894,10 @@ void exact`
                 expect(historyWarnings()).toHaveLength(0)
             })
 
-            it('does not warn when historyAutocapture is passed via __extensionClasses', async () => {
+            it('does not warn when historyAutocapture is passed via extensionClasses', async () => {
                 const posthog = await createPosthogInstance(undefined, {
                     __preview_deferred_init_extensions: false,
-                    __extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture },
+                    extensionClasses: { historyAutocapture: AnalyticsExtensions.historyAutocapture },
                     capture_pageview: 'history_change',
                     debug: true,
                 })
