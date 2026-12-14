@@ -80,9 +80,12 @@ export class RetryQueue {
     }
 
     retriableRequest(
-        { retriesPerformedSoFar, ...options }: RetriableRequestWithOptions,
+        requestOptions: RetriableRequestWithOptions,
         transportOverride?: RetriableRequestWithOptions['transport']
     ): void {
+        const retriesPerformedSoFar = requestOptions.retriesPerformedSoFar
+        const options: RetriableRequestWithOptions = { ...requestOptions }
+        delete options.retriesPerformedSoFar
         if (isPositiveNumber(retriesPerformedSoFar)) {
             options.url = extendURLParams(options.url, { retry_count: retriesPerformedSoFar })
         }
